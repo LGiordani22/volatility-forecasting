@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# The terms of Yahoo and Cboe do not allow redistributing their data: scripts/download_data.py downloads them
+data/
+
+# LaTeX
+guide/*.aux
+guide/*.bbl
+guide/*.blg
+guide/*.fdb_latexmk
+guide/*.fls
+guide/*.log
+guide/*.out
+guide/*.synctex.gz

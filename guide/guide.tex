@@ -1,0 +1,1104 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2.6cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{natbib}
+\usepackage[section]{placeins}
+\usepackage{tikz}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+\graphicspath{{../outputs/figures/}}
+\setlength{\parindent}{0pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}
+\setlength{\parskip}{0.6em}
+\input{numbers}
+
+\title{Can a neural network predict how much the market will move?\\[0.3em]\large A guided forecast of volatility}
+\author{Lorenzo Giordani}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{The question}
+
+It is evening in New York and the stock market has just closed. Will it rise or fall tomorrow? Nobody knows, and this
+guide does not try to say. It asks a different question: will tomorrow be a calm day or a wild one? This can be
+predicted, at least in part, because calm days tend to follow calm days and wild days tend to follow wild ones.
+
+The size of the movements of a price, whatever their direction, is called \emph{volatility}. Whoever lends, invests or
+insures wants to know it in advance, because it says how much can be lost in a day.
+
+A simple regression already gives a decent forecast. \emph{Neural networks} are far more flexible: they can learn
+relations that nobody has written down for them. Flexibility has a price, however, because a flexible model can also
+learn accidents of the past that will never happen again. The question of this guide is whether, on this problem, the
+flexibility is worth its price.
+
+No knowledge of finance or of neural networks is needed. Every term is explained when it appears, and the main ones are
+collected in a glossary at the end.
+
+\section{What volatility is}
+
+\subsection{Returns}
+
+The S\&P 500 is an index: a number that summarizes the prices of about five hundred large American companies. Funds
+such as SPY hold the shares of those companies and are bought and sold like a share, so their price follows the index.
+
+What matters is not the price but its percentage change, the \emph{return}. If SPY goes from 500 to 505 dollars, the
+return of the day is 1\%. Here returns are measured with logarithms, $r_t = \ln(P_t / P_{t-1})$, where $P_t$ is the
+closing price of day $t$ corrected for dividends. For small movements the result is practically the same: the logarithm of
+$505/500$ is 0.995\%. The advantage is that logarithmic returns of consecutive days can simply be added up.
+
+\subsection{Volatility}
+
+Consider two markets. In the first, the returns of five days are $+0.1\%$, $-0.2\%$, $+0.1\%$, $-0.1\%$ and $+0.1\%$. In the
+second they are $+3\%$, $-4\%$, $+2\%$, $-3\%$ and $+2\%$. Both end the week where they started, but nobody would call them
+equally risky. Volatility measures the difference: it is the \emph{standard deviation} of the returns, their typical
+distance from the average.
+
+Volatility is usually expressed \emph{per year}. If the days are unrelated, their variances add up, and a year has about
+252 trading days. The variance of a year is then 252 times that of a day, and the standard deviation, which is its square
+root, is $\sqrt{252} \approx \YearFactor{}$ times larger. A market with a volatility of 16\% a year therefore moves by about
+1\% on a typical day. This rule of thumb is worth remembering, because the volatilities in this guide are per year, unless a day
+is mentioned: divide by 16 to get back to a day.
+
+\subsection{Measuring the volatility of a single day}
+
+There is a difficulty. A standard deviation needs many observations, and a day has only one return. Worse, that return
+can be misleading: a market that falls by 3\% in the morning and recovers in the afternoon closes with a return of zero,
+after a day that was anything but calm.
+
+The way out is to look at the whole path of the day through two numbers, the highest price $H_t$ and the lowest price
+$L_t$. The wider the distance between them, the more the market has moved. The logarithm of their ratio, $\ln(H_t/L_t)$, is
+called the \emph{range}. It is not yet a volatility: the two extremes of a path are usually further apart than its start and
+its end. \citet{Parkinson1980} found the right conversion for a price that moves at random, continuously and
+without a trend:
+\[
+\sigma_t = \frac{\ln(H_t / L_t)}{\sqrt{4 \ln 2}} \times \sqrt{252} ,
+\qquad \sqrt{4 \ln 2} \approx \RangeFactor{} .
+\]
+The first factor turns the range into the volatility of the day, the second expresses it per year. The formula can be
+checked without trusting anyone: one of the tests of this project simulates a market whose volatility is 20\% by
+construction, and the formula finds 20\% again. This is the number that all the models will try to predict one day ahead.
+
+\subsection{One day by hand}
+
+Take \ExampleDay{}, in the middle of the financial crisis. According to the prices of SPY, the range of the day was
+\ExampleSpy{}. This is suspicious. Another fund that follows the same index, IVV, had a range of \ExampleIvv{}, and the
+index itself \ExampleIndex{}. The three series describe the same market, so one of them must be wrong: a single mistaken
+price in the archive is enough to spoil a high or a low, and with it the range.
+
+Mistakes of this kind occur in all three series, on different days. The remedy is simple. Every day the three ranges are
+sorted and the one in the \emph{middle}, the median, is kept. A single wrong value ends up at one of the extremes and is
+ignored, and no day has to be corrected or removed by hand. In \DisagreementDays{} days out of \SampleDays{} the largest of
+the three ranges exceeds the middle one by more than half.
+
+On \ExampleDay{} the middle value is \ExampleIvv{}. Dividing by \RangeFactor{} gives a volatility of \ExampleDaily{} for the
+day, and multiplying by \YearFactor{} gives \ExampleYearly{} per year. With the wrong price it would have been more than
+twice as large.
+
+\subsection{What is a normal value?}
+
+Figure~\ref{fig:history} shows the result for every day since June 2000. Before 2022 half of the days are
+between \LowerQuartile{} and \UpperQuartile{}, and the median is \MedianVolatility{}. The highest value, \PeakVolatility{},
+is that of \PeakDay{}: if every day of a year had been like that one, the volatility of the year would have been
+\PeakVolatility{}. The orange line, an average over 22 trading days or about one month, makes the crises easy to recognize:
+2002, 2008, 2011, 2020, 2025.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{volatility_history}
+\caption{Volatility of every day, from the high-low range. The periods are explained in
+Section~\ref{sec:periods}.}
+\label{fig:history}
+\end{figure}
+
+The vertical scale of the figure is \emph{logarithmic}: going from 5\% to 10\% takes the same space as going from 10\% to
+20\%, because in both cases volatility doubles. Figure~\ref{fig:distribution} shows why this is the natural scale. On the
+left, on the ordinary scale, most of the days are squeezed near zero and a few extreme ones stretch far to the right. A
+model that learns from these numbers would spend most of its effort on a handful of days of 2008. On the right, on the
+logarithmic scale, the days are spread almost evenly on the two sides of the center,
+in a shape close to the normal distribution \citep{AlizadehBrandtDiebold2002}. For this reason the models predict
+the logarithm of volatility, and the forecasts are then converted back.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{volatility_distribution}
+\caption{The days before 2022, grouped by their volatility, on two scales.}
+\label{fig:distribution}
+\end{figure}
+
+\section{The variables}
+
+The forecast for tomorrow is made in the evening, after the close, and can use only what is known at that moment. Three
+series are available every day, and each tells a different part of the story. Table~\ref{tab:variables} collects them.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{lp{4.6cm}p{6.6cm}}
+\toprule
+Variable & What it says & How it is computed \\
+\midrule
+Volatility & How much the market moved today & Median high-low range of SPY, IVV and the index, with the formula of
+Parkinson \\
+Return & In which direction it moved, and by how much & Logarithm of the closing price of SPY over that of the day before,
+dividends included \\
+VIX & How much investors expect it to move over the next 30 days & By Cboe, from the prices of options on the S\&P 500 \\
+\bottomrule
+\end{tabular}
+\caption{The three series known at the end of every day.}
+\label{tab:variables}
+\end{table}
+
+\subsection{Past volatility: calm follows calm}
+
+The first variable is volatility itself. Figure~\ref{fig:memory} measures how much the past says about the future with a
+\emph{correlation}, a number between $-1$ and 1: zero means that two quantities have no linear relation, one that they move
+in perfect step. The blue line compares the volatility of each day with that of one day before, two days before, and so
+on. After one day the correlation is \MemoryDay{}, after a month it is \MemoryMonth{}, and after \MemoryLastDays{} trading
+days it is still \MemoryLast{}. A market that is agitated today will probably be agitated next week as well.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.88\textwidth]{memory}
+\caption{Correlation of volatility and of returns with their own past values.}
+\label{fig:memory}
+\end{figure}
+
+The orange line does the same with returns and tells the opposite story. It stays close to zero, never beyond
+\ReturnMemory{} in absolute value: knowing whether the market rose today says almost nothing about whether it will rise
+tomorrow. A few points leave the grey band, which is drawn for days that are all alike, while real days alternate between
+calm and wild. The contrast between the two lines is one of the best documented facts about financial markets
+\citep{Cont2001}, and it is the reason why this guide predicts the size of the movements and not their direction.
+
+Readers who know time series will recognize the \emph{autocorrelation function}. Returns look almost like white noise, but only
+in the weak sense: they are nearly uncorrelated, not independent. If they were independent their size would have no memory either, and the blue line
+would be flat at zero like the orange one.
+
+\subsection{The return: falls count more than rises}
+
+If returns do not predict returns, why keep them? Because they help to predict volatility. After a fall the market is
+usually more agitated than after a rise of the same size, a regularity known as the \emph{leverage effect}
+\citep{Cont2001}. Before 2022 the correlation between the return of a day and the volatility of the next is
+\NextDayReturn{}: weak, but negative, as expected. The high-low range alone cannot see this, because it is the same whether
+the market has gone up or down.
+
+\subsection{The VIX: what investors expect}
+
+The first two variables look back. The third looks ahead, and it comes from the market for insurance.
+
+An \emph{option} is a contract that gives the right, but not the obligation, to buy or sell something at a price fixed
+today, called the \emph{strike}, until or at a future date. The right to buy is a \emph{call}, the right to sell is a
+\emph{put}. Suppose that the S\&P 500 is at 5{,}000 and an investor buys a put with a strike of 4{,}800 that expires in a
+month. If the index falls to 4{,}500, the put pays the difference, 300. If it stays above 4{,}800, the put expires
+worthless and the investor has lost only what was paid for it. It works like fire insurance on a house.
+
+The price of insurance rises when a fire looks more likely. In the same way, the price of an option rises when large
+movements look more likely, because its owner gains from a large movement in one direction and cannot lose more than the
+price paid if it goes in the other. The prices of options therefore contain the volatility that investors expect. The
+\emph{VIX}, published by the exchange Cboe, extracts it: it is the volatility of the S\&P 500 over the next 30 days
+implied by the prices of its options, expressed in percent per year. The press calls it the ``fear gauge''.
+
+The calculation takes four steps \citep{Cboe2026}.
+\begin{enumerate}\setlength{\itemsep}{0.1em}\setlength{\parskip}{0.1em}
+\item Two expiration dates are chosen, one on each side of 30 days from now.
+\item For each date, all the options that would pay nothing if they expired today are collected: puts with a strike below
+the current level of the index, calls with a strike above it. These are called \emph{out of the money}, and they are pure
+insurance against large movements, downwards and upwards. Those that nobody offers to buy are left out.
+\item Their prices are added up, with weights that decrease with the square of the strike. This gives a variance for each
+date.
+\item The two variances are averaged so as to refer to exactly 30 days. The square root, multiplied by 100, is the VIX.
+\end{enumerate}
+
+For readers who want to see it, the formula of the third step is
+\[
+\sigma^2 = \frac{2}{T} \sum_i \frac{\Delta K_i}{K_i^2}\, e^{RT}\, Q(K_i) - \frac{1}{T} \left( \frac{F}{K_0} - 1 \right)^2 ,
+\]
+where $T$ is the time to expiration in years, $K_i$ the strike of each option, $\Delta K_i$ the distance between
+neighboring strikes, $Q(K_i)$ the price of the option and $R$ the interest rate. $F$ is the level of the index expected by the
+options for the expiration date, and the last term is a small correction, because $K_0$ is the available strike just below $F$ and
+not $F$ itself. Nothing else in this guide depends on it. What matters is that the sum contains only prices: the
+VIX assumes no model of the market, and every evening it is known.
+
+Reading it is easy. A VIX of 20 means an expected volatility of 20\% a year, that is $20/\sqrt{12} \approx 5.8\%$ over a
+month and about 1.3\% a day. Its average before 2022 is \AverageVix{}. The highest closing value of the sample is
+\PeakVix{}, on \PeakVixDay{}, at the start of the pandemic.
+
+The VIX and the volatility of the day are both in percent per year, but they are not the same thing and should not be
+expected to coincide. Before 2022 the VIX is higher on \VixAbove{} of the days, for three reasons.
+\begin{itemize}\setlength{\itemsep}{0.1em}\setlength{\parskip}{0.1em}
+\item It refers to the next 30 days, not to today. An average of many days contains some wild ones, while a typical day is
+calm.
+\item It includes the nights. The high-low range sees only the hours in which the market is open, but part of the news
+arrives while it is closed. Computed from closing prices, and so with the nights included, the volatility of the same
+years is \CloseVolatility{}, while the average of the daily values from the range is \AverageVolatility{}.
+\item It contains the price of fear. Insurance costs more than the average damage it covers, otherwise nobody would sell
+it. For the S\&P 500, the volatility implied by options is on average higher than the one that then occurs
+\citep{CarrWu2009}.
+\end{itemize}
+
+None of this prevents the VIX from being useful. A model can learn by itself how to translate it, and only needs it to
+rise and fall together with the volatility of the next day. It does: the correlation of its logarithm with that of
+tomorrow's volatility is \NextDayVix{}, against \NextDayVolatility{} for the volatility of today.
+
+One detail concerns the past. The VIX was born in 1993 on the options of another index, the S\&P 100, and moved to the
+S\&P 500 with the present formula in September 2003 \citep{Whaley2009}. The series used here is the one that Cboe
+distributes today, taken as it is. Its values before that date were computed afterwards with the present formula \citep{Cboe2026}, so in those years
+nobody could read them in the evening. This concerns only the first three years, from which the models learn, and none of the days on which they are judged.
+
+\subsection{From the series to the variables}
+
+The models do not receive the three series as they are, but \AllVariables{} numbers built from them every evening
+(Table~\ref{tab:inputs}).
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{lrp{9.2cm}}
+\toprule
+Group & Number & What they are \\
+\midrule
+Volatility, day by day & 22 & Today, yesterday, and so on back to 21 days ago \\
+VIX, day by day & 22 & The same days \\
+Return, day by day & 22 & The same days \\
+Fall, day by day & 22 & The return when the market falls, zero otherwise \\
+\midrule
+Averages of volatility & 4 & Over the last 5, 22, 66 and 132 days \\
+Averages of the VIX & 2 & Over the last 66 and 132 days \\
+Sums of returns & 2 & Over the last 5 and 22 days \\
+Calendar of tomorrow & 7 & Monday, Tuesday, Wednesday, Thursday; first day after a long break; early closing; end of the year \\
+\midrule
+Total & \AllVariables{} & \\
+\bottomrule
+\end{tabular}
+\caption{The variables that every model can use. The first four groups are the \LagVariables{} variables quoted later as ``22 days of each series''.}
+\label{tab:inputs}
+\end{table}
+
+The \emph{fall} is there so that falls can count differently from rises: a day at $-2\%$ has a return and a fall of $-2\%$, a day at $+2\%$ a
+return of $+2\%$ and a fall of zero. The averages say whether today is unusual compared with the last six months. The calendar is known in advance,
+and each of its variables is 1 if the description fits tomorrow and 0 if it does not. Friday needs none: it is the day on which the other four are
+zero. When the market closes early and in the last days of the year fewer people trade and prices move less, whatever happened the day before.
+
+\section{The data}
+
+\subsection{Sources and treatment}
+
+The sample goes from \SampleStart{}, the first full month in which all three price series exist, to \SampleEnd{}:
+\SampleDays{} trading days. Prices come from Yahoo Finance and the VIX from Cboe. No day of the sample has a missing value
+in any of these series, so nothing had to be filled in. A few days a year, such as the one after Thanksgiving, the market closes
+early, and their range is smaller for this reason alone. They are kept, and the calendar tells the models which they are.
+
+The repository contains only the results. The data are not included, because the terms of Yahoo and Cboe do not allow them to be
+redistributed: a script downloads them from the two sites. Yahoo sometimes corrects past prices, so whoever repeats the calculations may find slightly
+different numbers.
+
+\subsection{More examples: the eleven sectors}
+
+One market gives one example a day, and \SampleDays{} examples are few for a neural network. But the S\&P 500 is divided into
+eleven \emph{sectors}, such as energy, health care and technology, and each has a fund that is traded like SPY. Their volatility
+rises and falls according to similar rules, so they can serve as additional examples: whoever learns to read ten novels by the
+same author reads the eleventh better. Nine of these funds exist for the whole sample, real estate only since
+October 2015 and communication services since June 2018. Each enters the training as soon as it has a year of usable history: real estate
+in time for the days from 2018, communication services only for the final test. On \SilentDays{} days the young fund of real estate was not traded at all: these days are
+missing, and so are the examples that would need them.
+
+Sectors are not all equally agitated. Energy moves more than consumer staples, and a fall of 2\% is not the same event for the
+two. The volatility and the returns of every fund are therefore expressed in its own units, that is relative to its own usual level and
+spread, measured before the days to forecast. For the sectors there is only one price series, so a wrong high or low cannot
+be recognized as it is for the market. On the market such days are
+uncommon, and here they would only affect the examples: the forecasts are always judged on the S\&P 500.
+
+\subsection{Learning, choosing, judging}
+\label{sec:periods}
+
+A student who has seen the exam in advance will get a good mark without having learned anything. Models have the same
+problem, and the days on which they are judged must not be those from which they have learned
+(Table~\ref{tab:periods}).
+
+The data go from 2000 to 2026, but no error in this guide is computed on all of them. An error means something only on days
+that the model has not seen, and for this reason it always refers to a shorter period than the data. Figure~\ref{fig:timeline} shows how the
+years are divided.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[x=0.46cm,y=0.85cm,font=\small,
+  learn/.style={fill=blue!12,draw=blue!55!black},
+  judge/.style={fill=orange!35,draw=orange!85!black},
+  final/.style={fill=orange!85,draw=orange!85!black}]
+\foreach \name/\start/\stop/\row/\look in {First validation/10/14/3/judge, Second validation/14/18/2/judge,
+  Third validation/18/22/1/judge, Test/22/26.9/0/final} {
+  \node[anchor=east] at (0,\row) {\name};
+  \draw[learn] (0.4,\row-0.27) rectangle (\start,\row+0.27);
+  \draw[\look] (\start,\row-0.27) rectangle (\stop,\row+0.27);
+  \node at ({(0.4+\start)/2},\row) {learns};
+  \node at ({(\start+\stop)/2},\row) {judged};
+}
+\foreach \year in {2000,2005,2010,2015,2020,2025} {
+  \draw[black!50] (\year-2000,-0.55) -- (\year-2000,-0.65);
+  \node[below] at (\year-2000,-0.65) {\year};
+}
+\draw[black!50] (0,-0.55) -- (26.9,-0.55);
+\end{tikzpicture}
+\caption{Days from which the models learn (blue) and days on which they are judged (orange). Up to
+Section~\ref{sec:test} the errors in the tables are averages over the three validation periods. The test, in full color, is used only once, in Section~\ref{sec:test}.}
+\label{fig:timeline}
+\end{figure}
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\input{../outputs/tables/data_summary}
+\caption{The periods. Median, average and highest value refer to daily volatility, per year.}
+\label{tab:periods}
+\end{table}
+
+The days from 2010 to 2021 are the mock exams. They are used for \emph{validation}, that is to choose between different
+versions of a model, for example a larger or a smaller network. There are three exams instead of one, because a single
+period can be favorable to a model by chance. For the first, the models learn from the days up to 2009 and forecast 2010--2013. For
+the second they start again, learn from the days up to 2013 and forecast 2014--2017. For the third they learn up to 2017 and
+forecast 2018--2021. Until the test, the errors quoted in the guide are averages over the three. When a single period has to be shown, as in the figures
+that follow a training step by step, it is the third, the one with the most days to learn from. The days used for learning are called
+\emph{training} days.
+
+The \emph{test} period, from 2022, is the real exam. It is used only once, when every choice has been made. The order of time
+is always respected, because a forecast can only use the past, and a model that learned from 2020 to predict 2008 would be
+cheating.
+
+Each period has its own storm: 2008 in the years used only for learning, May 2010 and August 2011 in the first validation period, August 2015
+in the second, the pandemic in the third and April 2025 in the test.
+
+\section{How a forecast is judged}
+
+\subsection{Errors}
+
+Call $y_{t+1}$ the logarithm of the volatility of tomorrow and $\hat y_{t+1}$ its forecast, made this evening. The error is
+the difference between the two. Over $n$ days, errors are summarized by the \emph{root mean squared error},
+\[
+\text{RMSE} = \sqrt{\frac{1}{n} \sum_t \big(y_{t+1} - \hat y_{t+1}\big)^2} .
+\]
+Squaring makes positive and negative errors count alike and punishes large errors more than small ones. The square root
+brings the result back to the original unit, and smaller is better. Because the errors are differences of
+logarithms, they are to be read as proportions: an RMSE of 0.40 means that the forecast is typically wrong by a factor of
+about $e^{0.40} \approx 1.5$, in one direction or the other.
+
+Two other measures are easier to picture. The \emph{average miss} converts the forecasts back and gives the average distance
+from the truth in points of volatility: if the forecast is 12\% and the day turns out at 15\%, the miss is 3 points. The
+$R^2$ compares the model with someone who always gives the same answer, the average of the training days: zero means that
+the model does no better, one that it is never wrong.
+
+\subsection{The least and the most one can ask}
+
+The simplest forecast costs nothing: tomorrow will be the same as today. A model that does not beat it is useless. On the
+validation days its error is \TodayError{}.
+
+At the other end, not even a perfect model would reach zero. The volatility of a day is not observed, but measured from two
+prices, and the measure is noisy: two days with the same true volatility have different ranges, by chance. The project
+simulates thousands of days in which the true volatility never changes. The logarithm of the measured one still
+varies, with a standard deviation of \NoiseError{}. No forecast can remove this part, so the errors of the models should be compared with
+a floor of about \NoiseError{}, and not with zero.
+
+\section{Linear models}
+
+\subsection{Least squares}
+
+A \emph{linear model} is a weighted sum of what is known today:
+\[
+\hat y_{t+1} = \beta_0 + \beta_1 x_{1,t} + \beta_2 x_{2,t} + \cdots + \beta_p x_{p,t} .
+\]
+The variables $x$ are data, and the coefficients $\beta$ say how much each one counts. Estimating the model means finding good
+values for the coefficients. \emph{Ordinary least squares} takes those that make the squared errors of the training days
+as small as possible,
+\[
+\min_{\beta} \; \sum_t \big(y_{t+1} - \hat y_{t+1}\big)^2 .
+\]
+This is the idea to keep in mind for the rest of the guide. Every model, including neural networks, is a formula with some
+numbers to be chosen, and an error to be made small. What changes is the formula and how the numbers are found.
+
+\subsection{HAR: yesterday, last week, last month}
+
+Figure~\ref{fig:memory} shows that even distant days have something to say about tomorrow. The model of \citet{Corsi2009},
+called HAR, captures this long memory with only three variables: the volatility of the last day, the average of the last
+5 days and that of the last 22, all in logarithms,
+\[
+\hat y_{t+1} = \beta_0 + \beta_d\, y_t + \beta_w\, \bar y_t^{(5)} + \beta_m\, \bar y_t^{(22)} .
+\]
+The idea behind it is that a market contains people with different horizons: some trade every day, others adjust their
+positions every week or every month, and each group reacts to the volatility it sees. It is a common benchmark for this
+kind of forecast, because it is simple and predicts well.
+
+Estimated on the days up to 2017, the coefficients are \HarDay{}, \HarWeek{} and \HarMonth{}. The last day counts less than
+one might expect. A single day is a noisy measure, and the average of a week is more reliable.
+
+\subsection{One forecast by hand}
+
+It is the evening of \ForecastDay{}, and the pandemic has just reached the markets. Table~\ref{tab:har} builds the forecast
+for the next day. The first column is what the model sees: the last day was agitated, the last week even more, while the
+month still contains the calm of early February. The volatilities are transformed into logarithms, each is multiplied by its
+coefficient, and the products are added up together with the constant.
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/har_example}
+\caption{The HAR forecast made in the evening of \ForecastDay{}. The averages are taken on the logarithms and then converted
+back.}
+\label{tab:har}
+\end{table}
+
+The sum is \ForecastSum{}, apart from rounding. It is a logarithm, and the exponential function brings it back to a
+volatility of \ForecastValue{}. On \ForecastTarget{} the measured volatility was \ForecastActual{}. The model was right
+to expect a day far wilder than the usual \MedianVolatility{}, but not wild enough: the memory of the calm weeks held the forecast down. The same calculation, repeated every evening, gives the error
+of the model.
+
+\subsection{Using everything}
+
+HAR ignores the VIX and the returns, and it decides in advance that only three averages matter. The alternative is to
+give the model everything and let the data decide. With the 22 past days of the four series, \LagVariables{} variables, the
+error falls from \HarError{} to \LagsError{}. The gain does not come from looking at volatility more closely: with the 22
+past volatilities alone the error is \VolatilityLagsError{}, almost that of HAR, which is itself a model of 22 past days
+with constraints on the coefficients. It comes from the VIX and the returns.
+
+The longer averages and the calendar bring the variables to \AllVariables{} and the error to \OlsError{}. All the
+models from here on, neural networks included, can use exactly this information, so that no one has an advantage.
+
+\section{Overfitting, and how to restrain it}
+
+\subsection{Learning by heart}
+
+With \AllVariables{} coefficients to choose, least squares can adapt to many things, including the accidents of
+the sample. This is called \emph{overfitting}: learning the exercises by heart instead of the subject.
+
+An experiment makes it visible. Suppose that only the last \ShortDays{} days before 2018 were available, then the
+last 500, and so on up to all \TrainingRows{}. This is only an experiment: the models compared in this guide always use all
+the days. Figure~\ref{fig:size} shows the errors on 2018--2021. With \ShortDays{} days and \AllVariables{} variables, least squares looks
+excellent on the days it has seen, with an error of \ShortOlsTraining{}, close to the floor of \NoiseError{} that
+no honest forecast can beat: the model has learned the noise. On the days it has not seen its error is
+\ShortOls{}. As the days increase the two lines approach each other. The accidents of one period are contradicted by those of
+another, and only what repeats itself remains.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.9\textwidth]{training_size}
+\caption{Error of each model when it is estimated on the most recent days only. The last point uses all the
+days. For ridge and lasso, each point uses the penalty that does best on the validation days.}
+\label{fig:size}
+\end{figure}
+
+Part of the difficulty of the shortest sample is that it contains only the very calm year 2017, and nothing that
+resembles what came later. This is why all the models are poor on the left of the figure, HAR included.
+
+\subsection{Ridge: small coefficients}
+
+A model that overfits typically has large coefficients of opposite sign that almost cancel each other out. This happens
+easily when variables resemble each other: the VIX of today and that of yesterday have a correlation of
+\VixNeighbours{}, and the data can hardly tell one from the other. Multiplying the first by 5 and the second by $-4.9$ gives nearly
+the same forecast as multiplying the first by 0.1, until the day in which the two differ.
+
+\emph{Ridge regression} \citep{HoerlKennard1970} makes large coefficients expensive. It adds to the squared errors a
+\emph{penalty}, proportional to the sum of the squared coefficients:
+\[
+\min_{\beta} \; \sum_t \big(y_{t+1} - \hat y_{t+1}\big)^2 + \lambda \sum_{j=1}^{p} \beta_j^2 .
+\]
+The number $\lambda$ says how strong the penalty is. With $\lambda = 0$ we are back to least squares; as it grows, all the
+coefficients are pulled towards zero, and in the limit the forecast becomes a constant. A little rigidity makes the model
+slightly wrong on average but much less sensitive to the accidents of the sample, and the exchange is often a good one.
+Readers who know Bayesian statistics will recognize a prior: before seeing the data, coefficients are believed to be close
+to zero.
+
+A penalty needs a common unit. A coefficient depends on how its variable is measured, and would change if returns were
+written in percent. Before the estimation every variable is therefore \emph{standardized}: its average is subtracted and
+the result is divided by its standard deviation. Both are computed on the training days only, since using the later days would let
+information from the future into the model.
+
+\subsection{Lasso: fewer coefficients}
+
+The \emph{lasso} \citep{Tibshirani1996} changes one detail. The penalty is on the absolute value of the coefficients instead of their square:
+\[
+\min_{\beta} \; \frac{1}{2n} \sum_t \big(y_{t+1} - \hat y_{t+1}\big)^2 + \lambda \sum_{j=1}^{p} |\beta_j| .
+\]
+The consequence is large: many coefficients become \emph{exactly} zero, and the lasso chooses which variables to use.
+
+The case of a single standardized variable shows why. If $b$ is the coefficient of least squares, the two methods give
+\[
+\text{ridge:} \quad \frac{n}{n + \lambda}\, b ,
+\qquad\qquad
+\text{lasso:} \quad \operatorname{sign}(b)\, \max\big(|b| - \lambda,\, 0\big) .
+\]
+Ridge multiplies the coefficient by a number smaller than one: it shrinks, but never disappears. Lasso subtracts a fixed
+amount: a coefficient smaller than $\lambda$ goes to zero, and the variable leaves the model. With $b = 0.30$ and $b = 0.02$,
+a lasso with $\lambda = 0.05$ gives 0.25 and 0.
+
+\subsection{Choosing the penalty}
+
+How large should $\lambda$ be? The training days cannot say, because there the penalty always does harm: the smallest error is
+that of least squares, by construction. This is the first job of the validation. The model is estimated on the
+training days with many values of $\lambda$, and the value with the smallest error on the validation days, averaged over the
+three periods, is kept.
+
+Figure~\ref{fig:paths} should be read from left to right, as the penalty grows. In the upper panels every line is a
+coefficient. In ridge they approach zero together, without ever touching it; in the lasso they reach it one after the other,
+and the VIX of today is the last to leave. The lower panels show the errors. The training error (blue) can only increase. The
+validation error (orange) has its minimum at the dot.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{penalty_paths}
+\caption{Coefficients on the standardized variables (top) and errors (bottom) as the penalty grows. The dashed line is the
+penalty chosen on the validation days. Grey lines are the other \OtherVariables{} variables. The coefficients are those of the last
+period, the errors are averages over the three.}
+\label{fig:paths}
+\end{figure}
+
+The surprise is that the dots are where the curves are still flat. The best ridge has $\lambda = \RidgePenalty{}$. According to the
+formula above, with $n$ equal to \TrainingRows{} this multiplies the coefficient of a single variable by 0.999: it is least squares
+in all but name. The experiment of Figure~\ref{fig:size} explains why. With \ShortDays{} days the penalty makes an enormous difference,
+\ShortRidge{} for ridge and \ShortLasso{} for the lasso against \ShortOls{}. With \TrainingRows{} days and
+\AllVariables{} variables there is little overfitting left to cure.
+
+\subsection{What the lasso keeps}
+
+At the chosen penalty the lasso keeps on average \LassoVariables{} variables out of \AllVariables{}. Is it always the same choice?
+Figure~\ref{fig:selection} repeats the estimate on \StabilityWindows{} windows of \StabilityYears{} years, from \FirstWindow{}
+to \LastWindow{}, and shows how often each of the past days is kept. Counting also the averages and the calendar, \AlwaysChosen{} variables
+are kept in every window, and the others come and go.
+
+A stronger penalty, in the lower panel, shows what matters most. It keeps about \StrongVariables{} variables, and the error
+rises only from \LassoError{} to \StrongError{}. The \AlwaysStrong{} that survive in every window tell a clear story: the VIX and the
+return of today, the volatility of yesterday and of the last week, the return of the last week and month, and three facts
+about tomorrow, whether it is a Monday, a day of early closing or one of the last days of the year.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{lasso_selection}
+\caption{How often the lasso keeps each variable. Zero is the evening in which the forecast is made, 21 the most distant
+day. The windows overlap, so neighboring ones tend to agree.}
+\label{fig:selection}
+\end{figure}
+
+Two mistakes should be avoided in reading this figure. A variable that is dropped is not necessarily useless: if two are
+almost identical, the lasso keeps one, and a small change in the data can make it prefer the other. This is what happens
+with the past values of the VIX. And a variable that is kept is not a \emph{cause}. The VIX predicts agitated days because
+investors see them coming, not because it produces them. The coefficients describe what helps to forecast, nothing more.
+
+\subsection{The results so far}
+
+Table~\ref{tab:linear} collects the models. Each row is judged on the same days, and the penalties are those just chosen.
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/linear_accuracy}
+\caption{Linear models, averages over the three validation periods. Errors are RMSE of the logarithm of volatility on the
+days of the S\&P 500; $R^2$ and average miss, in points of volatility per year, refer to the validation days.}
+\label{tab:linear}
+\end{table}
+
+Three lessons emerge. Information matters more than method: the VIX, the returns and the calendar reduce the error, while ridge and lasso
+add almost nothing to least squares with the same variables. The last row is the lasso that also learns from the sectors, with ten times the
+examples: for a linear model they are of little use, because it had enough already. With so many days even the penalty becomes superfluous,
+and the one chosen is the smallest of those tried. All the models improve on ``same as today'', but the
+way to go is limited: the error went from \TodayError{} to \LassoPoolError{}, and the floor is about \NoiseError{}.
+
+Figure~\ref{fig:pandemic} shows two of the models at work in the first half of 2020. HAR follows the storm with a delay,
+because its averages need time to forget the calm. The lasso, which sees the VIX and the falls, reacts sooner. It
+pays for its quickness with forecasts that jump more, and at the peak it exaggerates. Nobody saw the first day coming: a model of this kind cannot, when nothing in the past days
+announces it.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{linear_forecasts}
+\caption{Volatility of each day (dots) and forecasts made the evening before (lines).}
+\label{fig:pandemic}
+\end{figure}
+
+These numbers come from the days on which the penalties were chosen, and are therefore slightly optimistic. The
+final comparison will be made on the test period. For now they set the bar for the neural networks: with the same
+information, they have to do better than \PoolLassoError{}.
+
+\section{Boosted trees}
+
+Before neural networks, a different way of being flexible. A \emph{decision tree} asks a question, such as ``is the VIX above
+25?'', and gives a different answer in each case. The answers are called \emph{leaves}, and each one is the average of
+the training days that end up in it. A small tree is a poor forecast. \emph{Gradient boosting} \citep{Friedman2001} adds up many of them:
+the first tree predicts volatility, the second predicts the errors left by the first, the third the errors left by the first two, and so on.
+After $m$ trees the forecast is
+\[
+F_m(x) = F_{m-1}(x) + \eta\, h_m(x) ,
+\]
+where $h_m$ is the new tree, trained on the errors of $F_{m-1}$, and $\eta$ a small number, here 0.05: each tree corrects only a
+twentieth of what it could, so that no single one matters too much.
+
+Trees need no straight lines and find thresholds by themselves. Their defect is that a leaf is a constant: beyond
+the last threshold the forecast stops moving, even if the VIX doubles. The size of the trees and their number are chosen on the validation days. The best
+combination has \TreesLeaves{} leaves, the smallest possible, and \TreesNumber{} trees, with an error of \TreesError{}. A tree
+with two leaves asks a single question, so this model cannot combine variables, for example a high VIX \emph{and} a fall. Larger trees can, and do
+worse: a first hint that complicated relations have little to offer here. The linear models with the same variables do better.
+
+\section{Neural networks}
+
+\subsection{One neuron}
+
+A \emph{neuron} is a small calculation in two steps. It first takes a weighted sum of its inputs, exactly like a linear
+model, and then passes the result through a curve, called the \emph{activation function}:
+\[
+h = \tanh\big(w_1 x_1 + w_2 x_2 + \cdots + w_p x_p + b\big) .
+\]
+The numbers $w$ are the \emph{weights} and play the part of the coefficients $\beta$; $b$ is the constant. The hyperbolic tangent,
+$\tanh$, is an S-shaped curve: around zero it is practically a straight line, while large values are squeezed towards $-1$ or 1.
+
+An example with two inputs, $x_1 = 1$ and $x_2 = -0.5$, weights 0.8 and 0.4 and constant 0.1. The sum is
+$0.8 - 0.2 + 0.1 = 0.7$, and the neuron answers $\tanh(0.7) = 0.60$. If all the inputs were ten times larger the sum would be 6.1, but
+the answer would be 1.00 and not 6: the neuron is saturated. This bend is all that separates a neuron from
+a regression, and it is what makes the rest possible.
+
+\subsection{From a neuron to a network}
+
+A \emph{layer} is a group of neurons that look at the same inputs, each with its own weights. In a network the answers of one layer are the inputs
+of the next, and the last step is again a weighted sum, which gives the forecast (Figure~\ref{fig:network}). The layers between the inputs and the output are called
+\emph{hidden}.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,
+  node/.style={circle,draw=blue!65!black,fill=blue!8,minimum size=6mm,inner sep=0pt},
+  input/.style={circle,draw=black!55,fill=black!5,minimum size=6mm,inner sep=0pt},
+  link/.style={draw=black!28,line width=0.35pt}]
+\foreach \i in {1,...,4} \node[input] (x\i) at (0,2.5-\i) {};
+\foreach \i in {1,...,5} { \node[node] (a\i) at (3.4,3-\i) {}; \node[node] (b\i) at (6.8,3-\i) {}; }
+\node[circle,draw=orange!85!black,fill=orange!15,minimum size=8mm,inner sep=0pt] (y) at (10.2,0) {$\hat y$};
+\foreach \i in {1,...,4} \foreach \j in {1,...,5} \draw[link] (x\i) -- (a\j);
+\foreach \i in {1,...,5} \foreach \j in {1,...,5} \draw[link] (a\i) -- (b\j);
+\foreach \i in {1,...,5} \draw[link] (b\i) -- (y);
+\draw[orange!85!black,line width=1.1pt,->] (x4) to[out=-65,in=-125] node[below,black,font=\small] {direct link} (y);
+\node[font=\small] at (0,2.65) {\AllVariables{} variables};
+\node[font=\small] at (3.4,2.65) {32 neurons};
+\node[font=\small] at (6.8,2.65) {32 neurons};
+\node[font=\small] at (10.2,2.65) {forecast};
+\end{tikzpicture}
+\caption{The network used here, with fewer circles than in reality. Every line is a weight. The direct link stands for \AllVariables{} weights, one
+for each variable.}
+\label{fig:network}
+\end{figure}
+
+With enough neurons, such a formula can approximate practically any relation between inputs and output
+\citep{HornikStinchcombeWhite1989}. Nobody has to say that falls count more than rises, or that a high VIX counts differently in
+a calm market: the network can discover it. The theorem says that suitable weights exist, not that they can be found with the data at hand.
+
+The network used here has two hidden layers of 32 neurons and a \emph{direct link}: the variables also reach the output
+without crossing the hidden layers, through a linear model. With $h^{(1)}$ and $h^{(2)}$ for the answers of the two layers,
+\[
+h^{(1)} = \tanh\big(W_1 x + b_1\big), \qquad
+h^{(2)} = \tanh\big(W_2 h^{(1)} + b_2\big), \qquad
+\hat y = \underbrace{\beta^\top x}_{\text{direct link}} + \underbrace{v^\top h^{(2)} + c}_{\text{hidden layers}} .
+\]
+The linear part takes care of what a regression already does well, and the hidden layers can concentrate on the rest. In
+all there are \NetworkWeights{} weights to be found, against the \AllVariables{} coefficients of the linear models.
+
+\subsection{Learning by going downhill}
+
+For least squares there is a formula that gives the best coefficients at once. For a network there is none, and the weights are
+found step by step. One starts from random weights, so the first forecasts make no sense. The \emph{loss}
+measures how wrong they are, here with the mean squared error:
+\[
+L(w) = \frac{1}{n} \sum_t \big(y_{t+1} - \hat y_{t+1}(w)\big)^2 .
+\]
+Imagine a landscape in which every position is a set of weights and the height is the loss. Learning
+means walking down to a low point, in thick fog: one cannot see the valley, but can feel the slope under one's feet. The
+slope is the \emph{gradient}, the list of the derivatives of the loss with respect to every weight, and each step goes the opposite way:
+\[
+w \leftarrow w - \eta\, \nabla L(w) .
+\]
+An example with a single weight, which starts from $w = 0$. The model is $\hat y = w x$, with one day in which $x = 1$ and $y = 0.6$. The loss is $(0.6 - w)^2$
+and its derivative is $-2\,(0.6 - w)$, which at the start equals $-1.2$. With $\eta = 0.1$ the first step leads to $w = 0.12$, the second
+to $0.216$, the third to $0.293$. The steps shorten by themselves as the slope decreases, and $w$ approaches 0.6. In a
+network the derivatives are thousands, and an algorithm called \emph{backpropagation} computes them all by going through the
+layers from the last to the first \citep{RumelhartHintonWilliams1986}.
+
+Four choices govern the descent.
+\begin{itemize}\setlength{\itemsep}{0.2em}\setlength{\parskip}{0.1em}
+\item The \emph{learning rate} $\eta$ is the length of the steps. In the left panel of Figure~\ref{fig:choices} a rate that is too
+small is still on its way after 60 rounds, and one that is too large jumps from one side of the valley to the other. In the final network it starts
+from 0.001 and decreases to zero: long steps to arrive, short ones to settle.
+\item The gradient is not computed on all the days, but on a different group of \BatchDays{} days at every step, a
+\emph{mini-batch}. The slope is less precise, but steps cost much less, and many approximate steps lead further than a few exact ones.
+When all the days have been used once, one \emph{epoch} has passed.
+\item The steps follow a rule called \emph{Adam} \citep{KingmaBa2015}. For each weight it keeps a running average $m$ of the recent gradients
+$g$ and one, $v$, of their squares, and moves by
+\[
+m \leftarrow 0.9\, m + 0.1\, g, \qquad v \leftarrow 0.999\, v + 0.001\, g^2, \qquad
+w \leftarrow w - \eta\, \frac{\hat m}{\sqrt{\hat v} + \varepsilon} ,
+\]
+where $\hat m$ and $\hat v$ correct for the first steps, in which the averages have just begun, and $\varepsilon$ avoids a division
+by zero. The average smooths the noise of the mini-batches, and the division gives every weight steps of a suitable length.
+\item The \emph{penalty} is that of ridge: $\lambda w$ is added to the gradient of each weight and pulls it towards zero.
+\end{itemize}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{training_choices}
+\caption{Error during the training, on the days of the S\&P 500, for the third validation period: the networks learn from the days up to 2017 (blue) and
+are judged on 2018--2021 (orange, and all the lines on the left). Left: three learning rates. Center: a network that learns
+without a penalty for \FreeEpochs{} epochs. Right: the chosen network. The networks on the left and in the center learn from the S\&P 500 alone.}
+\label{fig:choices}
+\end{figure}
+
+\subsection{When to stop}
+
+The central panel of Figure~\ref{fig:choices} shows overfitting while it happens. The network has no penalty and sees only the S\&P 500. On the training
+days its error keeps falling, down to \FreeTraining{}, well below the floor of
+\NoiseError{}. On the validation days it reaches \FreeLowest{} within the first fifteen epochs and then rises to \FreeValidation{}. From some
+point on, everything the network learns is noise.
+
+A common remedy is \emph{early stopping}: the training ends when the validation error stops improving. The first version of this
+project did so and found a network as good as the lasso. The result was too good. If the same days decide when to stop and then judge the forecast,
+the network is allowed a glance at the answers that the lasso does not have. Here the number of epochs is therefore fixed in
+advance, \Epochs{}, the same for every period. The restraint comes from the penalty, from the decreasing steps and from the additional
+examples of the sectors, and the right panel shows that it works: the two lines go down and stay there.
+
+\subsection{Improving the network, one step at a time}
+
+Table~\ref{tab:steps} tells how the network was built. In every row the lasso has the same information as the network, so that it is clear what is due to
+the method and what to the data. Each error is the average of \Seeds{} networks that differ only in the random starting weights. Their
+spread says how much depends on luck.
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/network_steps}
+\caption{Validation error of the network after each change, and of the lasso with the same variables and the same days.}
+\label{tab:steps}
+\end{table}
+
+The first network is an ordinary one: it is much worse than the lasso, and its results depend on the starting point. The direct link and the decreasing
+steps help the most. The averages and the calendar help both models. The sectors help the network more than the
+lasso, as expected: whoever has more weights to find needs more examples. From the first row to the last the distance from the lasso
+falls from \FirstGap{} to \LastGap{}, but does not disappear.
+
+The rows also differ in how long the networks are trained. On the S\&P 500 alone the penalty is $\lambda = \MarketPenalty{}$, with \FirstEpochs{} epochs for
+the first network and \MarketEpochs{} for the next two. With ten times the examples each epoch contains ten times the steps, so \Epochs{} epochs
+are enough, and the penalty is the one chosen in the next section. Part of each improvement may come from these adjustments.
+
+\subsection{A network that prefers to be a regression}
+
+The size of the layers and the penalty are chosen on the validation days, among the combinations of
+Table~\ref{tab:grid}: \Runs{} trainings in all. Next to the error, the table shows how much the hidden layers take part in the forecast: the
+standard deviation of what they add, relative to that of the whole forecast.
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/network_grid}
+\caption{Validation error for two sizes of the hidden layers and four penalties, and weight of the hidden layers in the forecast.}
+\label{tab:grid}
+\end{table}
+
+The lowest error, \LinearNetworkError{}, is that of $\lambda = \LinearNetworkPenalty{}$. But there the hidden
+layers contribute only \LinearNetworkShare{}. The penalty has pulled their weights to zero, and what remains is the direct link: a linear regression in
+the costume of a neural network. Calling it a neural network would be misleading, so from here on the network is the best among those whose hidden layers are at
+work, which here means a hidden part above 5\%. It has $\lambda = \NetworkPenalty{}$ and a hidden part of \NetworkShare{}. The episode is a result in itself: left free to choose
+between bending and staying straight, the model does slightly better when it stays almost straight.
+
+\subsection{The landscape of the loss}
+
+The landscape in the fog can be drawn, at least in part. The network has \NetworkWeights{} weights, so the landscape has as many
+dimensions. Figure~\ref{fig:map} cuts it with a plane, in the spirit of \citet{LiEtAl2018}: the plane passes through the average
+point of arrival of six trainings, and is oriented so as to show the way down and the differences between them. The height is the real error of the network at each point.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.86\textwidth]{loss_map}
+\caption{Six real trainings of the chosen network, from different random weights. Height and color show the error on the training days, blue where it is low. Each way is projected on the plane, and the orange one ends with the lowest validation error.}
+\label{fig:map}
+\end{figure}
+
+All six go down into the same wide valley and stop at almost the same height: at the end their error on the training days, relative to the usual variation of
+volatility, is between \EndLowest{} and \EndHighest{}. The networks have different weights and give almost the same forecasts. On the validation days the best makes an error of \WaysBest{} and the
+worst of \WaysWorst{}. The difference is luck rather than merit, and for this reason the results of the guide are averages over many networks, not those of the
+luckiest one.
+
+Two warnings. The plane is a slice: it contains between \PlaneLowest{} and \PlaneHighest{} of the squared distance between the start and the end of each training, and
+the rest takes place in directions that are not visible. And the valley is a single one only after a correction. The neurons of a layer can be
+exchanged with each other without changing the forecast, like the players of a team who swap shirts, and with $\tanh$ the signs of a neuron can be reversed as well. The same network therefore
+exists in a huge number of copies. Before drawing the map, the neurons of each network are numbered like those of the first, with a method similar to
+that of \citet{AinsworthHayaseSrinivasa2023}. On the straight line between two arrival points the highest error is then
+\RidgeAfter{}, against \RidgeBefore{} without the correction: most of the hill between them was only a matter of names.
+
+\subsection{What the network has learned}
+
+A network does not have one coefficient per variable that can be read. It can be questioned, however. Figure~\ref{fig:responses}
+takes the days of 2018--2021, sets the VIX of the last day to the same value on all of them, leaves everything else as it was, and
+records the average forecast. The same is done with the return.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{responses}
+\caption{Average forecast of three models when the VIX (left) or the return (right) of the last day is changed.}
+\label{fig:responses}
+\end{figure}
+
+On the left, up to a VIX of about 30 the network and the lasso say the same thing. Beyond that the network bends and becomes more cautious, because a very high
+VIX is not followed by a proportionally wilder day. The trees show their limit: they move in steps, and stop altogether at the
+highest values, for which they have few examples. On the right all three have learned the leverage effect without being told: the
+more the market has fallen today, the higher the forecast for tomorrow.
+
+This also explains why the network does not win. The relation between the variables and the volatility of tomorrow, on the scale of logarithms, is almost
+a straight line. Where there is little to bend, the ability to bend is worth little. As with the lasso, these curves describe how the model uses the variables,
+not what causes what.
+
+\subsection{A network with a memory: the LSTM}
+\label{sec:lstm}
+
+The network seen so far receives the last 22 days all together, as a row of numbers. Nobody has told it that they are days, or that one comes
+after the other. A \emph{recurrent} network reads them instead one at a time, from the oldest to the last, and carries along a summary of what it has
+read. The best known is the \emph{LSTM}, from \emph{long short-term memory} \citep{HochreiterSchmidhuber1997} (Figure~\ref{fig:lstm}).
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,font=\small,
+  cell/.style={draw=blue!65!black,fill=blue!8,rounded corners=2pt,minimum width=1.7cm,minimum height=0.95cm},
+  day/.style={draw=black!55,fill=black!5,rounded corners=2pt,minimum width=1.7cm,minimum height=0.6cm},
+  flow/.style={draw=black!60,line width=0.7pt,->}]
+\foreach \name/\x/\label in {a/0/21 days ago, b/2.7/20 days ago, c/6.6/yesterday, d/9.3/today} {
+  \node[cell] (\name) at (\x,0) {memory};
+  \node[day] (day\name) at (\x,-1.45) {\label};
+  \draw[flow] (day\name) -- (\name);
+}
+\node (dots) at (4.65,0) {$\cdots$};
+\draw[flow] (a) -- (b); \draw[flow] (b) -- (dots); \draw[flow] (dots) -- (c); \draw[flow] (c) -- (d);
+\node[circle,draw=orange!85!black,fill=orange!15,minimum size=8mm,inner sep=0pt] (y) at (12,0) {$\hat y$};
+\draw[flow] (d) -- (y);
+\end{tikzpicture}
+\caption{An LSTM reads one day at a time and updates its memory. The weights are the same at every step. The direct link is not drawn.}
+\label{fig:lstm}
+\end{figure}
+
+The difficulty is to decide what to remember. The LSTM learns it, by means of \emph{gates}: numbers between 0 and 1 that multiply a quantity and let
+through all of it, a part or nothing. Call $x_s$ what is known of day $s$, $c_s$ the memory after reading it and $h_s$ what the memory shows to the
+outside. At every step
+\[
+\begin{aligned}
+f_s &= \operatorname{sigm}\big(W_f x_s + U_f h_{s-1} + b_f\big) && \text{how much of the old memory to keep,} \\
+i_s &= \operatorname{sigm}\big(W_i x_s + U_i h_{s-1} + b_i\big) && \text{how much of the new day to write,} \\
+o_s &= \operatorname{sigm}\big(W_o x_s + U_o h_{s-1} + b_o\big) && \text{how much of the memory to show,} \\
+c_s &= f_s \odot c_{s-1} + i_s \odot \tanh\big(W_c x_s + U_c h_{s-1} + b_c\big) && \text{the new memory,} \\
+h_s &= o_s \odot \tanh(c_s) .
+\end{aligned}
+\]
+The function $\operatorname{sigm}(z) = 1/(1+e^{-z})$ turns any number into one between 0 and 1, and $\odot$ multiplies element by element. The first
+gate was added by \citet{GersSchmidhuberCummins2000}, so that the memory could also be emptied.
+
+An example with a single number. The memory is 0.8, the new day proposes $-0.5$. On an ordinary day the gates could be $f = 0.9$ and $i = 0.1$: the
+memory becomes $0.9 \times 0.8 - 0.1 \times 0.5 = 0.67$, almost the same as before. On the day of a crash they could be $f = 0.2$ and $i = 0.9$: the memory
+becomes $0.2 \times 0.8 - 0.9 \times 0.5 = -0.29$, and the past is forgotten. With fixed gates this would be an exponential moving average, which gives the
+past always the same weight. Here the weight can change every day, which is what HAR would have needed in March 2020.
+
+For a fair comparison everything else stays as it was: the same \AllVariables{} variables, the direct link, \Epochs{} epochs, decreasing steps, the
+sectors. The averages and the calendar have no place in the sequence and are shown again with every day. The grid, two sizes and three penalties, was written down before
+seeing any result and was not extended afterwards: \LstmRuns{} trainings (Table~\ref{tab:lstmgrid}).
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/recurrent_grid}
+\caption{Validation error of the LSTM with a memory of 16 or 32 numbers and three penalties, and weight of the memory in the forecast.}
+\label{tab:lstmgrid}
+\end{table}
+
+The best LSTM has \LstmUnits{} units and \LstmWeights{} weights. The story of the previous network repeats itself: the lowest error comes again with $\lambda = \LstmPenalty{}$, here the
+strongest of the three penalties, where the memory contributes only \LstmShare{} of the forecast, just above the limit of 5\%.
+With $\lambda = \LstmWeakerPenalty{}$ the memory is really at work, with \LstmWeakerShare{}, and the error rises to \LstmWeakerError{}. The more the memory takes part, the
+worse the forecast.
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/recurrent_accuracy}
+\caption{Validation error of the LSTM and of the other models, all learning from the sectors too.}
+\label{tab:lstm}
+\end{table}
+
+In Table~\ref{tab:lstm} a single LSTM does better than a single network, \LstmError{} against \NetworkError{}, but averaging ten of them helps very little, \LstmEnsembleError{}: they are
+almost the same regression, and have few errors of their own to cancel out. The lasso, with \PoolLassoError{}, stays ahead. The order of the days does contain information, but
+the variables already carry it: each past day has its own coefficient, and the averages summarize the long memory.
+
+\subsection{The results so far}
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/nonlinear_accuracy}
+\caption{Validation error in each period and on average. ``Neural network'' is the average error of \Seeds{} networks taken one at a
+time; in the last two rows their forecasts are averaged first.}
+\label{tab:nonlinear}
+\end{table}
+
+In Table~\ref{tab:nonlinear} the lasso has the lowest average error, \PoolLassoError{}. The network follows: \NetworkError{} taken one at a time and
+\EnsembleError{} when the forecasts of \Seeds{} networks are averaged. The average helps because each network has errors of its own, due to its starting point,
+and these partly cancel out. The boosted trees come last, with \TreesError{}. In the first period and in the last the averaged networks and the lasso are practically
+even; the difference comes from 2014--2017.
+
+A network built with care, with or without a memory, therefore comes close to a good regression, but does not beat it. Two cautions are necessary. The differences at the top are tiny, and only
+a statistical test on new days can say whether they mean anything. And before arriving at this recipe eighteen variants of the
+network were compared on these same days, while the lasso had only its penalty to choose: if anything, the comparison favors the network. The test period, which has played no part in these choices, will have
+the last word.
+
+\section{The test}
+\label{sec:test}
+
+\subsection{The rules}
+
+Every choice has been made, and the days from 2022 to November 2026 can finally be used. The rules were written down before looking at the results. Every
+model keeps the settings chosen on the validation periods. It learns once, from all the days up to 2021, and is never updated
+afterwards: the forecasts of 2026 come from a model that has seen nothing after 2021. All the models except HAR learn from the sectors too, now eleven. The
+networks and the LSTMs are judged by the average forecast of \Seeds{} of them: each starts from different random weights and makes slightly
+different errors, and in the average the luck of the starting point counts less. There is a single attempt, and its result is reported whatever it is.
+
+One thing must be declared. In the very first trials with the data, HAR had already been computed on 2023--2026, with and without the VIX. None of the
+other models had ever seen those days, and no choice was made on them.
+
+\subsection{Is a difference real?}
+
+Two models never have exactly the same error, and a small difference can be luck. The test of \citet{DieboldMariano1995} asks whether it is. For every
+day the squared errors of the two models are subtracted,
+\[
+d_t = \big(y_t - \hat y^{A}_t\big)^2 - \big(y_t - \hat y^{B}_t\big)^2 ,
+\qquad
+\text{DM} = \frac{\bar d}{\widehat{\text{se}}(\bar d)} ,
+\]
+and the average difference $\bar d$ is divided by its standard error, which takes into account that neighboring days resemble each other
+\citep{NeweyWest1987}. A negative value is in favor of model $A$. If the two models were equally good, values beyond $\pm 1.96$ would appear only
+5 times out of 100. The \emph{$p$-value} says how often chance alone would give a difference at least this large: near zero, luck is a poor explanation; large values
+mean that the difference cannot be told from luck.
+
+\subsection{The result}
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/test_accuracy}
+\caption{The test period, \TestDays{} days. ``DM, HAR'' and ``DM, lasso'' compare each model with HAR and with the lasso: a negative number means that the model of the
+row is more accurate. Each is followed by its $p$-value.}
+\label{tab:test}
+\end{table}
+
+Table~\ref{tab:test} gives two clear answers.
+\begin{itemize}\setlength{\itemsep}{0.2em}\setlength{\parskip}{0.1em}
+\item \emph{Everything that uses the VIX and the returns beats HAR.} The error of the lasso is \TestLasso{} against \TestHar{}, \TestGain{} less, and the statistic of
+\TestHarStatistic{} leaves very little room for chance.
+\item \emph{Among the models that use them there is no winner.} LSTM, lasso, networks and trees are between \TestLstm{} and \TestTrees{}, and
+their $p$-values against the lasso go from \TestLowestP{} to \TestHighestP{}. The LSTM has the lowest error of all, but a difference in the fourth
+decimal says nothing.
+\end{itemize}
+
+Figure~\ref{fig:gains} shows when the advantage over HAR was gained. The lines rise along the whole period, so the result does not depend on a single
+episode, although a few days, such as those of April 2025, count a lot. And the four lines stay almost on top of each other. Table~\ref{tab:years} says the same year by
+year.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{test_gains}
+\caption{How much squared error each model has saved with respect to HAR since the start of the test. A line that rises means that the model is doing better than HAR.}
+\label{fig:gains}
+\end{figure}
+
+\begin{table}[!htb]
+\centering
+\small
+\input{../outputs/tables/test_years}
+\caption{Error in each year of the test.}
+\label{tab:years}
+\end{table}
+
+Figure~\ref{fig:spring} looks closely at April 2025, the storm of the test. The first jump took every model by surprise. From the next day the lasso and the
+networks rise together, sooner and higher than HAR, and still not enough for the worst days.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{test_forecasts}
+\caption{Volatility of each day (dots) and forecasts made the evening before (lines), in the spring of 2025.}
+\label{fig:spring}
+\end{figure}
+
+The errors are lower than on the validation periods. This does not mean that the models have improved: the days are different, and some periods are easier
+than others. For this reason models should be compared with each other on the same days, and not with themselves on other days.
+
+\section{The answer}
+
+Can a neural network predict how much the market will move? \emph{Yes, but not better than a good regression.} The forecasts are useful:
+the lasso, the networks and the LSTM remove about half of the squared error of a constant forecast, and they are typically wrong by a factor of
+\TestFactor{} on a quantity that is itself measured with noise. But thousands of weights, ten trainings and a memory lead to the same point as a weighted sum with \AllVariables{} coefficients.
+
+What made the difference was information. The step that counts is the one from past volatility alone to the VIX, the returns and the calendar
+(Table~\ref{tab:linear}), and on the test every method takes it almost equally well. On the scale of logarithms the relation is almost a straight line, and a straight line is what a regression draws best.
+
+The results do not say everything.
+\begin{itemize}\setlength{\itemsep}{0.1em}\setlength{\parskip}{0.1em}
+\item They concern one market, one day ahead, with daily data. With the prices of every minute, or with thousands of stocks, networks could have more to discover.
+\item Not to find a difference is not to prove that there is none: a very small one could escape \TestDays{} days.
+\item The volatility of the day is measured from the high and the low, with noise. A more precise measure would lower the floor for all the models, and could make small differences visible.
+\item Predicting volatility is not predicting gains. Nothing here says whether the market will rise or fall, or how to earn from it.
+\end{itemize}
+
+\section*{Glossary}
+
+\begin{description}\setlength{\itemsep}{0.1em}\setlength{\parskip}{0.1em}
+\item[Activation function] The curve through which a neuron passes its weighted sum.
+\item[Adam] Rule for the steps of the descent, which adapts their length to each weight.
+\item[Backpropagation] Algorithm that computes the slope of the loss for all the weights, from the last layer to the first.
+\item[Boosting] Sum of many small trees, each trained on the errors of the previous ones.
+\item[Call, put] Options that give the right to buy and to sell, respectively.
+\item[Coefficient] Number that says how much a variable counts in a model.
+\item[Correlation] Number between $-1$ and 1 that says how closely two quantities move together.
+\item[Direct link] Linear model inside the network, from the variables to the forecast without crossing the hidden layers.
+\item[Diebold--Mariano test] Test that asks whether the difference between the errors of two forecasts can be due to chance.
+\item[Early stopping] Ending the training when the validation error stops improving.
+\item[Epoch] One pass through all the training days.
+\item[Gate] Number between 0 and 1 with which an LSTM decides how much to keep, to write or to show.
+\item[Gradient] The slope of the loss with respect to every weight.
+\item[HAR] Linear model based on the volatility of the last day, week and month.
+\item[Hidden layer] Group of neurons between the variables and the forecast.
+\item[Lasso] Linear model with a penalty that sets many coefficients to zero.
+\item[Learning rate] Length of the steps of the descent.
+\item[Least squares] Choice of the coefficients that makes the squared errors as small as possible.
+\item[Leverage effect] Tendency of volatility to rise more after a fall of the market than after a rise.
+\item[Logarithmic scale] Scale on which equal distances are equal percentage changes.
+\item[Loss] Measure of the error that the training makes as small as possible.
+\item[Median] The value in the middle, once the values are sorted.
+\item[LSTM] Network that reads the days one at a time and learns what to keep in its memory.
+\item[Mini-batch] Small group of days on which one step is computed.
+\item[Neuron] Weighted sum of the inputs passed through a curve.
+\item[Option] Right, but not obligation, to buy or sell at a price fixed today.
+\item[Overfitting] Learning the accidents of the sample together with what repeats itself.
+\item[Penalty] Cost added to the error to keep the coefficients small.
+\item[$p$-value] How often chance alone would give a difference at least as large as the one observed.
+\item[$R^2$] Share of the squared error of a constant forecast that a model removes.
+\item[Range] Logarithm of the highest price of the day over the lowest.
+\item[Return] Percentage change of a price, here measured with logarithms.
+\item[Ridge] Linear model with a penalty that shrinks all the coefficients.
+\item[RMSE] Root mean squared error, the typical size of the errors.
+\item[Sector] One of the eleven groups of companies into which the S\&P 500 is divided.
+\item[Standardization] Subtracting the average of a variable and dividing by its standard deviation.
+\item[Strike] The price fixed in an option.
+\item[Test period] Days, from 2022, used once, at the end, to judge the models.
+\item[Training days] Days from which the models learn.
+\item[Validation days] Days used to choose between versions of a model.
+\item[VIX] Volatility of the S\&P 500 over the next 30 days implied by the prices of its options.
+\item[Volatility] Typical size of the movements of a price, here per year.
+\item[Weight] Number of a network found by the training, like a coefficient of a regression.
+\end{description}
+
+\setlength{\bibsep}{0.25em}
+\small
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Six trainings of a neural network</title>
+<style>
+html,body{margin:0;height:100%;background:#05060b;overflow:hidden}
+#stage{position:relative;width:100vw;height:100vh}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#over{cursor:grab}#over:active{cursor:grabbing}
+</style></head><body><div id="stage"><canvas id="gl"></canvas><canvas id="over"></canvas></div>
+<script>/*DATA*/</script>
+<script>
+(() => {
+const D = window.TRAININGS, N = D.x.length, HZ = 1.15, DIST = 5.2;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), lerp = (a, b, f) => a + (b - a) * f;
+const ease = (t) => { t = clamp(t, 0, 1); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const CYAN = [80, 228, 255], GOLD = [255, 204, 96], rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const best = D.trainings.reduce((b, r, i, all) => (r.validation < all[b].validation ? i : b), 0);
+
+// heights: logarithm of the error, from 0 at the lowest point to 1 at the highest
+let lo = Infinity, hi = -Infinity;
+D.error.forEach((row) => row.forEach((v) => { lo = Math.min(lo, v); hi = Math.max(hi, v); }));
+const zn = (v) => Math.log(v / lo) / Math.log(hi / lo);
+const X = (v) => (2 * (v - D.x[0])) / (D.x[N - 1] - D.x[0]) - 1, Y = (v) => (2 * (v - D.y[0])) / (D.y[N - 1] - D.y[0]) - 1;
+const Z = D.error.map((row) => row.map(zn));
+const RUNS = D.trainings.map((r) => ({ p: r.x.map((x, k) => [X(x), Y(r.y[k]), zn(r.error[k])]), f: r.forecasts, v: r.validation }));
+const LAST = D.epochs.length - 1;
+
+// ---- the surface ----
+const glc = document.getElementById("gl"), gl = glc.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
+const VS = `#version 300 es
+in vec3 p; in vec2 g; uniform vec4 cam; uniform vec4 view; uniform vec2 size; uniform float lift; out vec3 q; out vec3 n; out float far;
+void main(){ q=p; float hz=${HZ.toFixed(3)}*lift; n=normalize(vec3(-g*hz,1.)); float zz=p.z*hz-.42;
+ float rx=cam.x*p.x-cam.y*p.y, ry=cam.y*p.x+cam.x*p.y; float d=cam.z*ry-cam.w*zz, up=cam.w*ry+cam.z*zz, k=${DIST.toFixed(1)}/(${DIST.toFixed(1)}+d);
+ far=d; vec2 s=vec2(view.x+rx*k*view.z, view.y-up*k*view.z); gl_Position=vec4(s.x/size.x*2.-1.,1.-s.y/size.y*2.,d*.15,1.); }`;
+const FS = `#version 300 es
+precision highp float; in vec3 q; in vec3 n; in float far; out vec4 o; uniform float wire, ring, ringA, lift; uniform vec3 goal; 
+vec3 ramp(float t){ vec3 c[7]=vec3[7](vec3(.05,.07,.36),vec3(.04,.30,.78),vec3(.05,.72,.86),vec3(.42,.36,.95),vec3(.93,.20,.62),vec3(1.,.48,.27),vec3(1.,.85,.45));
+ float x=clamp(t,0.,1.)*6.; int k=int(min(5.,floor(x))); return mix(c[k],c[k+1],smoothstep(0.,1.,x-float(k))); }
+float line(float v,float w){ float f=fwidth(v); float d=abs(fract(v-.5)-.5)/max(f,1e-5); return 1.-smoothstep(w-.6,w+.6,d); }
+void main(){ vec3 c=ramp(pow(q.z,.62)); vec3 L=normalize(vec3(-.5,-.35,.8)); float dif=max(0.,dot(normalize(n),L)); vec3 H=normalize(L+vec3(0.,-.55,.83));
+ float sp=pow(max(0.,dot(normalize(n),H)),42.); vec3 solid=c*(.42+.78*dif)+vec3(1.,.95,.9)*sp*.32*lift;
+ float grid=max(line(q.x*15.,.55),line(q.y*15.,.55)), iso=line(q.z*22.,1.);
+ vec3 glass=c*(.12+.20*dif)+vec3(.8,.9,1.)*sp*.10+c*1.25*iso*.95+mix(c,vec3(.85,.92,1.),.55)*grid*.30;
+ vec3 col=mix(solid+c*iso*.18*lift,glass,wire);
+ float d=length((q.xy-goal.xy)); float r=exp(-pow((d-ring)*16.,2.))*ringA+exp(-d*d*26.)*goal.z*.75; col+=vec3(1.,.80,.38)*r;
+ float e=min(1.-abs(q.x),1.-abs(q.y)); col*=smoothstep(0.,.10,e); o=vec4(col,1.)*smoothstep(0.,.05,e); }`;
+const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(x); return x; };
+const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
+const U = (n) => gl.getUniformLocation(pr, n), at = (j, i) => Z[clamp(j, 0, N - 1)][clamp(i, 0, N - 1)], h = 2 / (N - 1);
+const V = new Float32Array(N * N * 5), I = new Uint32Array((N - 1) * (N - 1) * 6);
+for (let j = 0, v = 0; j < N; j++) for (let i = 0; i < N; i++, v += 5)
+  V.set([i * h - 1, j * h - 1, Z[j][i], (at(j, i + 1) - at(j, i - 1)) / (2 * h), (at(j + 1, i) - at(j - 1, i)) / (2 * h)], v);
+for (let j = 0, k = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++, k += 6) { const a = j * N + i; I.set([a, a + 1, a + N + 1, a, a + N + 1, a + N], k); }
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, V, gl.STATIC_DRAW);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.STATIC_DRAW);
+[["p", 3, 0], ["g", 2, 12]].forEach(([n, c, o]) => { const l = gl.getAttribLocation(pr, n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, gl.FLOAT, false, 20, o); });
+gl.enable(gl.DEPTH_TEST);
+
+// ---- the rest, in 2D ----
+const ov = document.getElementById("over"), ctx = ov.getContext("2d");
+let W, H, dpr, drag = 0, held = null;
+const fit = () => { dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; for (const c of [glc, ov]) { c.width = W * dpr; c.height = H * dpr; } };
+addEventListener("resize", fit); fit();
+ov.onpointerdown = (e) => { held = e.clientX - drag * 300; }; onpointerup = () => { held = null; }; onpointermove = (e) => { if (held !== null) drag = (e.clientX - held) / 300; };
+const stroke = (path, c, w, a, glow) => { ctx.save(); ctx.lineCap = ctx.lineJoin = "round"; if (glow) { ctx.shadowColor = rgba(c, a); ctx.shadowBlur = glow * dpr; }
+  ctx.strokeStyle = rgba(c, a); ctx.lineWidth = w; ctx.beginPath(); path(); ctx.stroke(); ctx.restore(); };
+const dot = (x, y, r, c, a) => { ctx.save(); ctx.globalCompositeOperation = "lighter"; const g = ctx.createRadialGradient(x, y, 0, x, y, r * 4.5);
+  g.addColorStop(0, rgba(c, 0.55 * a)); g.addColorStop(0.35, rgba(c, 0.16 * a)); g.addColorStop(1, rgba(c, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 4.5, 0, 7); ctx.fill(); ctx.restore();
+  ctx.fillStyle = rgba(c, a); ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.fillStyle = `rgba(255,255,255,${0.85 * a})`; ctx.beginPath(); ctx.arc(x - r * 0.25, y - r * 0.28, r * 0.42, 0, 7); ctx.fill(); };
+const mix = (a, b, f) => a.map((v, k) => Math.round(lerp(v, b[k], f)));
+const text = (s, x, y, size, c, weight = 400, align = "left") => { ctx.font = `${weight} ${size}px Inter, "Segoe UI", system-ui, sans-serif`; ctx.textAlign = align; ctx.fillStyle = c; ctx.fillText(s, x, y); };
+
+const address = new URLSearchParams(location.search), TEXT = +(address.get("text") || 1);
+const T = { rise: 1.8, wire0: 1.5, wire1: 2.9, go: 3.2, end: 21, pick: 22.4, loop: 30 };
+const days = D.days.map((d) => new Date(d + "T00:00Z").getTime());
+function draw(t) {
+  const lift = ease(t / T.rise), wire = ease((t - T.wire0) / (T.wire1 - T.wire0)), f = clamp((t - T.go) / (T.end - T.go), 0, 1) * LAST;
+  const k = Math.min(LAST - 1, Math.floor(f)), u = f - k, pick = ease((t - T.end - 0.2) / (T.pick - T.end));
+  const wide = W > 900, box = wide ? [0, 0, W * 0.57, H] : [0, 0, W, H * 0.56];
+  const yaw = -0.62 + 0.034 * t + drag, pitch = lerp(0.82, 0.52, ease(t / 3.2)), cam = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+  // the largest scale at which the whole surface stays in its half at every angle
+  const scale = Math.min(box[2] * 0.345, box[3] * 0.47), ox = box[2] * 0.5, oy = box[3] * lerp(0.52, 0.60, ease(t / 1.8));
+  const proj = ([x, y, z]) => { const zz = z * HZ * lift - 0.42, rx = cam[0] * x - cam[1] * y, ry = cam[1] * x + cam[0] * y, d = cam[2] * ry - cam[3] * zz, up = cam[3] * ry + cam[2] * zz, q = DIST / (DIST + d); return [ox + rx * q * scale, oy - up * q * scale]; };
+  gl.viewport(0, 0, glc.width, glc.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniform4f(U("cam"), ...cam); gl.uniform4f(U("view"), ox, oy, scale, 0); gl.uniform2f(U("size"), W, H); gl.uniform1f(U("lift"), lift); gl.uniform1f(U("wire"), 0.94 * wire);
+  const g = RUNS[best].p[LAST], since = t - T.end - 0.3, wave = since > 0 ? (since % 2.2) / 2.2 : 0;
+  gl.uniform3f(U("goal"), g[0], g[1], pick); gl.uniform1f(U("ring"), wave * 1.3); gl.uniform1f(U("ringA"), pick * Math.pow(1 - wave, 1.5) * 0.9);
+  gl.drawElements(gl.TRIANGLES, I.length, gl.UNSIGNED_INT, 0);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const seen = ease((t - T.wire1 + 0.8) / 0.8), order = RUNS.map((_, i) => i).filter((i) => i !== best).concat(best);
+  if (seen > 0) order.forEach((i) => {
+    const P = RUNS[i].p, win = i === best, c = win ? mix(CYAN, GOLD, pick) : CYAN, a = seen * (win ? 1 : 1 - 0.72 * pick);
+    const head = proj(P[k].map((v, m) => lerp(v, P[k + 1][m], u) + (m === 2 ? 0.02 : 0)));
+    stroke(() => { for (let m = 0; m <= k; m++) { const q = proj([P[m][0], P[m][1], P[m][2] + 0.012]); m ? ctx.lineTo(...q) : ctx.moveTo(...q); } ctx.lineTo(...head); }, c, win ? 2.2 + pick : 2.0, a * 0.95, 9);
+    dot(head[0], head[1] - 2, (win ? 6 + 2.5 * pick : 6 - 1.5 * pick), c, a);
+  });
+
+  // the forecasts
+  const R = wide ? [W * 0.62, H * 0.24, W * 0.965, H * 0.80] : [W * 0.11, H * 0.66, W * 0.95, H * 0.93], y0 = Math.log(0.03), y1 = Math.log(1.45);
+  const px = (m) => lerp(R[0], R[2], (days[m] - days[0]) / (days[days.length - 1] - days[0])), py = (v) => lerp(R[3], R[1], (Math.log(v) - y0) / (y1 - y0));
+  const s = clamp(W / 1400, 0.72, 1.25) * TEXT, dim = "rgba(168,178,205,0.9)";
+  [0.05, 0.1, 0.2, 0.5, 1].forEach((v) => { ctx.strokeStyle = "rgba(140,155,200,0.14)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(R[0], py(v)); ctx.lineTo(R[2], py(v)); ctx.stroke(); text(`${Math.round(v * 100)}%`, R[0] - 10, py(v) + 4, 12 * s, dim, 400, "right"); });
+  D.days.forEach((d, m) => { if (m && d.slice(5, 7) !== D.days[m - 1].slice(5, 7)) text(new Date(days[m]).toLocaleString("en", { month: "short", timeZone: "UTC" }), px(m), R[3] + 20 * s, 12 * s, dim, 400, "center"); });
+  // the forecast whose errors are drawn: the average of the six, then the chosen one
+  const middle = D.volatility.map((_, m) => { const at = (i) => Math.log(lerp(RUNS[i].f[k][m], RUNS[i].f[k + 1][m], u)); return lerp(RUNS.reduce((a, _r, i) => a + at(i), 0) / RUNS.length, at(best), pick); });
+  const error = Math.sqrt(middle.reduce((a, v, m) => a + Math.pow(v - Math.log(D.volatility[m]), 2), 0) / middle.length);
+  if (seen > 0) { ctx.strokeStyle = `rgba(255,92,150,${0.5 * seen})`; ctx.lineWidth = 1.2 * s; ctx.beginPath();
+    D.volatility.forEach((v, m) => { ctx.moveTo(px(m), py(v)); ctx.lineTo(px(m), clamp(py(Math.exp(middle[m])), R[1], R[3])); }); ctx.stroke(); }
+  D.volatility.forEach((v, m) => { ctx.fillStyle = "rgba(226,232,250,0.62)"; ctx.beginPath(); ctx.arc(px(m), py(v), 2.1 * s, 0, 7); ctx.fill(); });
+  ctx.save(); ctx.beginPath(); ctx.rect(R[0], R[1], R[2] - R[0], R[3] - R[1]); ctx.clip();
+  if (seen > 0) order.forEach((i) => { const F = RUNS[i].f, win = i === best, c = win ? mix(CYAN, GOLD, pick) : CYAN;
+    stroke(() => F[k].forEach((v, m) => { const q = [px(m), py(lerp(v, F[k + 1][m], u))]; m ? ctx.lineTo(...q) : ctx.moveTo(...q); }), c, win ? 1.4 + 1.2 * pick : 1.3, seen * (win ? 1 : 0.62 - 0.45 * pick), win ? 10 : 0); });
+  ctx.restore();
+
+  // words
+  const left = wide ? W * 0.035 : W * 0.04, top = wide ? H * 0.085 : H * 0.045;
+  text("Six trainings of the same neural network", left, top, 21 * s, "#f2f5ff", 600); text("Height: error on the training days. Each ball starts from different random weights.", left, top + 23 * s, 13 * s, dim);
+  const rt = wide ? H * 0.085 : H * 0.60; text("What they forecast for the next day", R[0], rt, 21 * s, "#f2f5ff", 600); (TEXT > 1 ? ["S&P 500 volatility per year, first half of 2020.", "Dots: what happened. Pink: the errors."] : ["S&P 500 volatility per year, first half of 2020. Dots: what happened. Pink: the errors."])
+    .forEach((line, m) => text(line, R[0], rt + (23 + 18 * m) * s, 13 * s, dim));
+  if (seen > 0) { ctx.globalAlpha = seen; text(`Epoch ${lerp(D.epochs[k], D.epochs[k + 1], u).toFixed(D.epochs[k] < 1 ? 2 : 1)}`, left, wide ? H * 0.94 : H * 0.55, 17 * s, "#f2f5ff", 600); text(`Error, Jan–Jun 2020: ${error.toFixed(2)}`, R[2], wide ? H * (TEXT > 1 ? 0.955 : 0.91) : H * 0.985, 15 * s, "rgb(255,130,175)", 600, "right"); ctx.globalAlpha = 1; }
+  if (pick > 0) { ctx.globalAlpha = pick; text(`Best of six, error 2018–2021: ${RUNS[best].v.toFixed(2)}`, R[0], wide ? H * 0.91 : H * 0.985, 15 * s, rgba(GOLD, 1), 600); ctx.globalAlpha = 1;  }
+}
+const fixed = address.get("t"), start = performance.now();
+if (fixed !== null) { draw(+fixed); addEventListener("resize", () => draw(+fixed)); } else (function loop(now) { draw(((now - start) / 1000) % T.loop); requestAnimationFrame(loop); })(start);
+})();
+</script></body></html>

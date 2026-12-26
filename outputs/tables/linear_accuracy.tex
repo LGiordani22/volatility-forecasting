@@ -1,0 +1,15 @@
+\begin{tabular}{lrrrrr}
+\toprule
+ & Variables & Training error & Validation error & $R^2$ & Miss \\
+\midrule
+Same as today & 0 &  & 0.508 & 0.39 & 4.0\% \\
+HAR & 3 & 0.400 & 0.437 & 0.55 & 3.5\% \\
+Least squares, 22 volatilities & 22 & 0.396 & 0.435 & 0.56 & 3.4\% \\
+HAR with VIX and fall & 5 & 0.384 & 0.421 & 0.58 & 3.3\% \\
+Least squares, 22 days of each series & 88 & 0.367 & 0.409 & 0.61 & 3.2\% \\
+Least squares, all the variables & 103 & 0.360 & 0.404 & 0.61 & 3.2\% \\
+Ridge & 103 & 0.360 & 0.404 & 0.61 & 3.2\% \\
+Lasso & 72 & 0.361 & 0.403 & 0.62 & 3.2\% \\
+Lasso, learning from the sectors too & 97 & 0.365 & 0.402 & 0.62 & 3.1\% \\
+\bottomrule
+\end{tabular}

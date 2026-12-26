@@ -1,0 +1,9 @@
+source,leaves,trees,validation_rmse
+market,2,878,0.426008
+market,4,363,0.424372
+market,8,262,0.425887
+market,16,142,0.428126
+pool,2,4784,0.415550
+pool,4,436,0.426281
+pool,8,426,0.424131
+pool,16,168,0.423004
